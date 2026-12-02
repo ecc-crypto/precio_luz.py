@@ -2,6 +2,7 @@
 """Horas más baratas de mañana (6.1TD): precio OMIE horario + peaje por periodo -> email."""
 import os
 import smtplib
+import time
 from collections import defaultdict
 from datetime import datetime, timedelta
 from email.message import EmailMessage
@@ -31,22 +32,50 @@ def periodo(fecha, hora):
 TZ = ZoneInfo("Europe/Madrid")
 TOP = 6  # cuántas horas baratas destacar
 
+URL = "https://www.omie.es/es/file-download"
+VERSIONES = range(1, 6)  # prueba .1 a .5 y se queda con la más reciente
+INTENTOS = 6             # rondas de reintento si OMIE aún no ha publicado
+ESPERA = 600             # segundos entre rondas (10 min)
+
+
+def descargar(fecha):
+    """Devuelve el texto de la versión más reciente publicada, o None si no hay ninguna."""
+    texto = None
+    for v in VERSIONES:
+        r = requests.get(
+            URL,
+            params={"parents": "marginalpdbc", "filename": f"marginalpdbc_{fecha:%Y%m%d}.{v}"},
+            timeout=30,
+        )
+        print(f"  versión .{v}: HTTP {r.status_code}")
+        if r.status_code == 200:
+            texto = r.text
+        elif r.status_code != 404:
+            r.raise_for_status()
+    return texto
+
 
 def precios_horarios(fecha):
     """Devuelve {hora: €/MWh} para España, promediando cuartos de hora si hace falta."""
-    r = requests.get(
-        "https://www.omie.es/es/file-download",
-        params={"parents": "marginalpdbc", "filename": f"marginalpdbc_{fecha:%Y%m%d}.1"},
-        timeout=30,
-    )
-    r.raise_for_status()
+    texto = None
+    for intento in range(1, INTENTOS + 1):
+        print(f"Intento {intento}/{INTENTOS} para {fecha:%Y-%m-%d}")
+        texto = descargar(fecha)
+        if texto:
+            break
+        if intento < INTENTOS:
+            print(f"  Sin datos aún; reintento en {ESPERA // 60} min")
+            time.sleep(ESPERA)
+    if not texto:
+        raise RuntimeError("OMIE no ha publicado el día siguiente tras todos los intentos")
+
     filas = []
-    for linea in r.text.splitlines():
+    for linea in texto.splitlines():
         p = linea.strip().split(";")
         if len(p) >= 6 and p[0].isdigit():
             filas.append((int(p[3]), float(p[5].replace(",", "."))))
     if not filas:
-        raise RuntimeError("OMIE aún no ha publicado el día siguiente")
+        raise RuntimeError("El fichero de OMIE no tiene el formato esperado")
     por_hora = 4 if max(n for n, _ in filas) > 30 else 1
     horas = defaultdict(list)
     for n, precio in filas:
@@ -81,6 +110,7 @@ def main():
         s.starttls()
         s.login(usuario, clave)
         s.send_message(msg)
+
 
 if __name__ == "__main__":
     main()
