@@ -13,7 +13,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install requests
-      - run python -u precio_luz.py
+      - run: python -u precio_luz.py
         env:
           EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
           EMAIL_TO: ${{ secrets.EMAIL_TO }}
